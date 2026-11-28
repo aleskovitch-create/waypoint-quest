@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Waypoint Quest</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#2b6f5e">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<script src="jszip.min.js"></script>
+<style>
+:root{--bg:#e9efe8;--card:#f7faf5;--ink:#14231f;--mute:#5a6b62;--pine:#2b6f5e;--xp:#c99a06;--line:#c5d2c7;--warn:#a8402c;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1a17;--card:#17251f;--ink:#e3eee6;--mute:#8fa59a;--pine:#6fcf9f;--xp:#f0c43c;--line:#2a3d34;--warn:#ff8f78;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f1a17;--card:#17251f;--ink:#e3eee6;--mute:#8fa59a;--pine:#6fcf9f;--xp:#f0c43c;--line:#2a3d34;--warn:#ff8f78;color-scheme:dark}
+*,*::before,*::after{box-sizing:inherit}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:34rem;margin:0 auto;padding:0 1rem 3rem}
+h1,h2,h3{font-family:"Iowan Old Style",Palatino,"Palatino Linotype",Georgia,serif;font-weight:700;line-height:1.2;margin:0}
+h2{font-size:1.15rem;margin:1.8rem 0 .6rem}
+.top{margin:0 -1rem;padding:1.4rem 1rem 1.2rem;background:var(--card);border-bottom:2px solid var(--pine);background-image:repeating-radial-gradient(circle at 92% -10%,transparent 0 13px,var(--line) 13px 14px)}
+.top h1{font-size:1.9rem}
+.rank{margin:.2rem 0 .7rem;color:var(--mute)}
+.bar{height:.7rem;background:var(--line);border-radius:.35rem;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--xp)}
+.small{font-size:.85rem;color:var(--mute)}
+button,.btn{font:inherit;font-weight:600;border:2px solid var(--pine);background:var(--pine);color:var(--bg);padding:.6rem 1rem;border-radius:.3rem;cursor:pointer}
+button.ghost{background:transparent;color:var(--pine)}
+button.quiet{border-color:transparent;background:transparent;color:var(--mute);padding:.3rem .5rem;font-weight:400}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid var(--xp);outline-offset:2px}
+.row{display:flex;gap:.6rem;flex-wrap:wrap;margin-top:.8rem}
+.active{margin-top:1.2rem;padding:1rem;border:2px solid var(--pine);border-radius:.3rem;background:var(--card)}
+.active h2{margin:0 0 .3rem}
+.q{display:flex;gap:.8rem;align-items:flex-start;justify-content:space-between;padding:.8rem 0 .8rem .8rem;border-left:4px solid var(--line);border-bottom:1px solid var(--line)}
+.q.done{border-left-color:var(--pine)}
+.q h3{font-size:1.02rem}
+.q p{margin:.15rem 0 0}
+#result{margin-top:.9rem;padding:.8rem;border-top:1px dashed var(--line)}
+#msg{position:sticky;bottom:0;margin:1.2rem -1rem 0;padding:.7rem 1rem;background:var(--ink);color:var(--bg);min-height:2.6rem}
+#msg:empty{display:none}
+ol{padding-left:1.2rem;margin:0}
+li{margin:.3rem 0}
+input[type=number]{font:inherit;width:5rem;padding:.3rem;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:.25rem}
+input[type=file]{max-width:100%}
+.warn{color:var(--warn)}
+</style>
+</head>
+<body>
+<main>
+<header class="top">
+  <h1>Waypoint Quest</h1>
+  <p class="rank" id="rank"></p>
+  <div class="bar"><i id="fill" style="width:0%"></i></div>
+  <p class="small" id="xpline"></p>
+</header>
+
+<section id="runBox" class="active" hidden>
+  <h2 id="runTitle"></h2>
+  <p id="runInfo"></p>
+  <div class="row">
+    <button data-act="checkin">Check in here</button>
+    <button class="ghost" data-act="abandon">Abandon quest</button>
+  </div>
+  <div id="result" hidden></div>
+</section>
+
+<section>
+  <h2>Quest board</h2>
+  <div id="list"></div>
+</section>
+
+<section>
+  <h2>Import waypoints</h2>
+  <input type="file" id="file" accept=".kml,.kmz,application/vnd.google-earth.kml+xml,application/vnd.google-earth.kmz">
+  <p class="small">Export places from Google Earth as KML. Each placemark becomes a quest. Whatever you type in its description becomes the exercise to do on arrival, such as “30 squats, 15 push-ups”.</p>
+</section>
+
+<section>
+  <h2>Chronicle</h2>
+  <ol id="log"></ol>
+  <p class="small" id="logEmpty">Nothing yet. The road is waiting.</p>
+</section>
+
+<section>
+  <details>
+    <summary>Settings</summary>
+    <p><label>Arrival radius (metres) <input type="number" id="radius" min="10" max="500" step="5"></label></p>
+    <p class="small">XP: 1 per 10 m of straight-line progress toward the target, plus 50 for arriving and 25 more for finishing the exercise. Turning back earns progress XP only.</p>
+  </details>
+</section>
+
+<div id="msg" role="status" aria-live="polite"></div>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+let S = { quests: [], xp: 0, log: [], run: null, radius: 40, seeded: false };
+let lastFix = null;
+
+function load() { try { const j = localStorage.getItem("wq1"); if (j) S = Object.assign(S, JSON.parse(j)); } catch (e) {} }
+function save() { try { localStorage.setItem("wq1", JSON.stringify(S)); } catch (e) {} }
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const msg = t => { $("#msg").textContent = t || ""; };
+
+const R = 6371000, rad = d => d * Math.PI / 180;
+function dist(a, b) {
+  const dLa = rad(b.lat - a.lat), dLo = rad(b.lon - a.lon);
+  const h = Math.sin(dLa / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLo / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+function bearing(a, b) {
+  const y = Math.sin(rad(b.lon - a.lon)) * Math.cos(rad(b.lat));
+  const x = Math.cos(rad(a.lat)) * Math.sin(rad(b.lat)) - Math.sin(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.cos(rad(b.lon - a.lon));
+  return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+}
+const DIRS = ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"];
+const compass = b => DIRS[Math.round(b / 45) % 8];
+const fmt = m => m >= 1000 ? (m / 1000).toFixed(2) + " km" : Math.round(m) + " m";
+const level = xp => Math.floor(Math.sqrt(xp / 100)) + 1;
+const TITLES = ["Wanderer", "Pathfinder", "Trailrunner", "Ridgewalker", "Waymaster", "Stormstrider", "Legend of the Long Road"];
+const title = l => TITLES[Math.min(l - 1, TITLES.length - 1)];
+const exercise = q => q.desc || "20 push-ups, 20 squats, 1 minute plank";
+const questById = id => S.quests.find(q => q.id === id);
+
+// Best-of-a-few-seconds GPS fix
+function getFix() {
+  return new Promise((res, rej) => {
+    if (!navigator.geolocation) return rej(new Error("This device or page has no location support."));
+    let best = null, id, done = false, t;
+    const fin = () => {
+      if (done) return; done = true;
+      navigator.geolocation.clearWatch(id); clearTimeout(t);
+      best ? res(best) : rej(new Error("No GPS fix yet. Check that location is allowed for this page, and try with a clear view of the sky."));
+    };
+    t = setTimeout(fin, 12000);
+    id = navigator.geolocation.watchPosition(p => {
+      const c = { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy };
+      if (!best || c.acc < best.acc) best = c;
+      if (c.acc <= 15) fin();
+    }, e => {
+      if (!best && !done) {
+        done = true; clearTimeout(t); navigator.geolocation.clearWatch(id);
+        rej(new Error(e.code === 1 ? "Location permission was denied. Allow it in the browser’s site settings." : "Could not get a location fix."));
+      }
+    }, { enableHighAccuracy: true, maximumAge: 0, timeout: 12000 });
+  });
+}
+
+function parseKML(txt) {
+  const d = new DOMParser().parseFromString(txt, "text/xml");
+  const out = [];
+  for (const pm of d.getElementsByTagName("Placemark")) {
+    const c = pm.getElementsByTagName("coordinates")[0];
+    if (!c || !pm.getElementsByTagName("Point").length) continue;
+    const [lon, lat] = c.textContent.trim().split(/\s+/)[0].split(",").map(Number);
+    if (isNaN(lat) || isNaN(lon)) continue;
+    const nm = pm.getElementsByTagName("name")[0];
+    const ds = pm.getElementsByTagName("description")[0];
+    out.push({
+      name: (nm ? nm.textContent : "Unnamed place").trim() || "Unnamed place",
+      lat, lon,
+      desc: (ds ? ds.textContent : "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim()
+    });
+  }
+  return out;
+}
+
+$("#file").addEventListener("change", async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    let txt;
+    if (/\.kmz$/i.test(f.name)) {
+      if (!window.JSZip) throw new Error("The KMZ unzip helper did not load. Export as KML instead.");
+      const z = await JSZip.loadAsync(await f.arrayBuffer());
+      const k = Object.keys(z.files).find(n => /\.kml$/i.test(n));
+      if (!k) throw new Error("No KML found inside that KMZ.");
+      txt = await z.files[k].async("string");
+    } else txt = await f.text();
+    const pts = parseKML(txt);
+    if (!pts.length) throw new Error("No point placemarks found. Paths and polygons are skipped; add pins instead.");
+    let added = 0;
+    for (const p of pts) {
+      const key = p.name + p.lat.toFixed(5) + p.lon.toFixed(5);
+      if (S.quests.some(q => q.key === key)) continue;
+      S.quests.push({ id: "q" + Date.now() + Math.random().toString(36).slice(2, 6), key, name: p.name, lat: p.lat, lon: p.lon, desc: p.desc, done: 0 });
+      added++;
+    }
+    save(); render();
+    msg(added + " new quest" + (added === 1 ? "" : "s") + " added (" + pts.length + " waypoints read).");
+  } catch (err) { msg(err.message); }
+  e.target.value = "";
+});
+
+function render() {
+  const l = level(S.xp), lo = (l - 1) ** 2 * 100, hi = l ** 2 * 100;
+  $("#rank").textContent = "Level " + l + " · " + title(l);
+  $("#fill").style.width = Math.min(100, (S.xp - lo) / (hi - lo) * 100) + "%";
+  $("#xpline").textContent = S.xp + " XP · " + (hi - S.xp) + " to level " + (l + 1);
+  $("#radius").value = S.radius;
+
+  const rb = $("#runBox");
+  if (S.run) {
+    const q = questById(S.run.id);
+    rb.hidden = false;
+    $("#runTitle").textContent = q ? q.name : "Quest";
+    const b = q ? compass(bearing(S.run.start, q)) : "";
+    $("#runInfo").textContent = q ? "Started " + new Date(S.run.t).toLocaleString() + ". The goal lies " + fmt(S.run.d0) + " " + b + " of where you began." : "";
+  } else { rb.hidden = true; $("#result").hidden = true; }
+
+  $("#list").innerHTML = S.quests.length ? S.quests.map(q => {
+    const d = lastFix ? " · " + fmt(dist(lastFix, q)) + " from your last fix" : "";
+    return '<div class="q' + (q.done ? " done" : "") + '"><div><h3>' + esc(q.name) + '</h3><p class="small">' + esc(exercise(q)) + '</p><p class="small">' + (q.done ? "Completed " + q.done + "×" : "Not yet completed") + d + '</p></div><div class="row" style="margin:0"><button data-act="begin" data-id="' + q.id + '"' + (S.run ? " disabled" : "") + '>Begin</button><button class="quiet" data-act="del" data-id="' + q.id + '" aria-label="Remove ' + esc(q.name) + '">Remove</button></div></div>';
+  }).join("") : '<p class="small">No quests yet. Import a KML file below to fill the board.</p>';
+
+  $("#log").innerHTML = S.log.slice().reverse().slice(0, 30).map(e => "<li>" + esc(e) + "</li>").join("");
+  $("#logEmpty").hidden = S.log.length > 0;
+}
+
+async function begin(id) {
+  const q = questById(id); if (!q) return;
+  msg("Finding your position…");
+  try {
+    const p = await getFix(); lastFix = p;
+    S.run = { id, start: p, t: Date.now(), d0: dist(p, q) };
+    save(); render();
+    msg("Quest accepted. " + (S.run.d0 <= S.radius ? "You are already at the goal." : "Head " + compass(bearing(p, q)) + ": " + fmt(S.run.d0) + " as the crow flies.") + " GPS accuracy " + Math.round(p.acc) + " m.");
+  } catch (e) { msg(e.message); }
+}
+
+async function checkin() {
+  const r = S.run, q = r && questById(r.id); if (!q) return;
+  msg("Finding your position…");
+  try {
+    const p = await getFix(); lastFix = p;
+    const d = dist(p, q), reach = Math.max(S.radius, Math.min(p.acc, 60));
+    const prog = Math.max(0, r.d0 - d), box = $("#result");
+    box.hidden = false; msg("");
+    if (d <= reach) {
+      box.innerHTML = '<h3>You have reached ' + esc(q.name) + '.</h3><p>Now earn it: <strong>' + esc(exercise(q)) + '</strong></p><div class="row"><button data-act="finish" data-kind="full">Exercise done</button><button class="ghost" data-act="finish" data-kind="skip">Skip the exercise</button></div>';
+    } else {
+      box.innerHTML = '<h3>' + fmt(d) + ' short of the goal.</h3><p>You have closed ' + fmt(prog) + ' of the ' + fmt(r.d0) + ' distance (GPS accuracy ' + Math.round(p.acc) + ' m). Turning back here would earn ' + Math.round(prog / 10) + ' XP.</p><div class="row"><button class="ghost" data-act="keep">Keep going</button><button data-act="finish" data-kind="turn">Turn back here</button></div>';
+    }
+    box.dataset.d = d;
+  } catch (e) { msg(e.message); }
+}
+
+function finish(kind) {
+  const r = S.run, q = r && questById(r.id); if (!q) return;
+  const d = Number($("#result").dataset.d) || r.d0;
+  const prog = Math.max(0, r.d0 - d);
+  const before = level(S.xp);
+  let xp, text;
+  if (kind === "turn") { xp = Math.round(prog / 10); text = "Turned back toward " + q.name + " after " + fmt(prog) + " of progress. +" + xp + " XP."; }
+  else {
+    xp = Math.round(r.d0 / 10) + 50 + (kind === "full" ? 25 : 0);
+    q.done = (q.done || 0) + 1;
+    text = "Reached " + q.name + " (" + fmt(r.d0) + ")" + (kind === "full" ? " and finished the exercise" : "") + ". +" + xp + " XP.";
+  }
+  S.xp += xp; S.log.push(new Date().toLocaleDateString() + ": " + text); S.run = null;
+  save(); render();
+  msg(text + (level(S.xp) > before ? " Level up! You are now a " + title(level(S.xp)) + "." : ""));
+}
+
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-act]"); if (!b) return;
+  const a = b.dataset.act;
+  if (a === "begin") begin(b.dataset.id);
+  else if (a === "checkin") checkin();
+  else if (a === "finish") finish(b.dataset.kind);
+  else if (a === "keep") { $("#result").hidden = true; msg("Onward."); }
+  else if (a === "abandon") { S.run = null; save(); render(); msg("Quest abandoned. No XP gained or lost."); }
+  else if (a === "del") { S.quests = S.quests.filter(q => q.id !== b.dataset.id); if (S.run && S.run.id === b.dataset.id) S.run = null; save(); render(); }
+});
+$("#radius").addEventListener("change", e => { S.radius = Math.min(500, Math.max(10, Number(e.target.value) || 40)); save(); render(); });
+
+load();
+if (!S.seeded) {
+  S.quests.push({ id: "q-matthews", key: "Matthew’s Beach47.69656-122.27268", name: "Matthew’s Beach", lat: 47.69656305202719, lon: -122.27268050871477, desc: "", done: 0 });
+  S.seeded = true; save();
+}
+render();
+if ("serviceWorker" in navigator) { window.addEventListener("load", () => { navigator.serviceWorker.register("sw.js").catch(() => {}); }); }
+</script>
+</body>
+</html>
