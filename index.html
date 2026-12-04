@@ -31,8 +31,10 @@ button.ghost{background:transparent;color:var(--pine)}
 button.quiet{border-color:transparent;background:transparent;color:var(--mute);padding:.3rem .5rem;font-weight:400}
 button:disabled{opacity:.45;cursor:default}
 button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid var(--xp);outline-offset:2px}
-select,input[type=number]{font:inherit;padding:.45rem;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:.25rem;max-width:100%}
+select,input[type=number],input[type=text]{font:inherit;padding:.45rem;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:.25rem;max-width:100%}
 input[type=number]{width:6rem}
+input[type=text]{width:100%;max-width:18rem}
+button[aria-pressed="true"]{color:var(--pine);font-weight:600}
 input[type=file]{max-width:100%}
 label{display:block;margin:.5rem 0 .2rem;font-weight:600}
 .row{display:flex;gap:.6rem;flex-wrap:wrap;margin-top:.8rem;align-items:center}
@@ -58,11 +60,13 @@ li{margin:.3rem 0}
   <div class="bar"><i id="fill" style="width:0%"></i></div>
   <p class="small" id="xpline"></p>
 </header>
+<div id="notices"></div>
 
 <section id="sessionBox" class="active" hidden>
   <h2 id="sTitle"></h2>
   <p id="sInfo"></p>
   <p class="small" id="sSub"></p>
+  <p id="sQuest" hidden></p>
   <div id="pendingBox" class="sub" hidden></div>
   <div id="exBox" class="sub" hidden></div>
   <div class="row" id="sButtons"></div>
@@ -74,16 +78,27 @@ li{margin:.3rem 0}
   <select id="mode">
     <option value="foot">On foot (70 XP per km)</option>
     <option value="chariot">Chariot, i.e. bike (23 XP per km)</option>
+    <option value="freeform">Freeform (enter calories)</option>
   </select>
-  <label for="dest">Destination</label>
-  <select id="dest"></select>
-  <div class="row"><button data-act="begin">Begin</button></div>
-  <p class="small">Tap Log position along the way. Each leg pays as you log it. Tap Finish when you are done.</p>
+  <div id="destRow">
+    <label for="dest">Destination</label>
+    <select id="dest"></select>
+    <div class="row"><button data-act="begin">Begin</button></div>
+    <p class="small">Tap Log position along the way. Each leg pays as you log it. Tap Finish when you are done.</p>
+  </div>
+  <div id="freeBox" hidden></div>
+  <div id="planWrap">
+    <h3 style="margin-top:1.4rem">Or let the game suggest one</h3>
+    <p class="small">Leave the target blank for a random destination and workout.</p>
+    <div class="row"><label for="target" style="margin:0">Target XP</label><input type="number" id="target" min="20" step="10" inputmode="numeric"><button class="ghost" data-act="suggest">Suggest</button></div>
+    <div id="planBox"></div>
+  </div>
+</section>
 
-  <h3 style="margin-top:1.4rem">Or let the game suggest one</h3>
-  <p class="small">Leave the target blank for a random destination and workout.</p>
-  <div class="row"><label for="target" style="margin:0">Target XP</label><input type="number" id="target" min="20" step="10" inputmode="numeric"><button class="ghost" data-act="suggest">Suggest</button></div>
-  <div id="planBox"></div>
+<section id="qgBox">
+  <h2>Questgivers</h2>
+  <div id="qgList"></div>
+  <details><summary>Progress</summary><div id="qgProgress"></div></details>
 </section>
 
 <section>
@@ -116,7 +131,7 @@ li{margin:.3rem 0}
   <p><label for="restoreFile">Restore from a backup file</label><input type="file" id="restoreFile" accept=".json,application/json"></p>
   <div id="restoreBox"></div>
   <p><label for="radius">Arrival radius (metres)</label><input type="number" id="radius" min="10" max="500" step="5"></p>
-  <p class="small">Levels begin at 400 XP and the player starts at level 0. XP to reach levels 1 to 10: 400, 1,200, 2,400, 4,000, 6,000, 8,400, 11,200, 14,400, 18,000, 22,000. Arriving at a destination pays 25 XP. A workout without its own XP counts for 30, and the default exercise counts for 40.</p>
+  <p class="small">Levels begin at 400 XP and the player starts at level 0. XP to reach levels 1 to 10: 400, 1,200, 2,400, 4,000, 6,000, 8,400, 11,200, 14,400, 18,000, 22,000. Arriving at a destination pays 25 XP. A quest needs a session worth 30 XP times its level plus one (60 XP at level 1, up to 330 at level 10). A workout without its own XP counts for 30, and the default exercise counts for 40.</p>
 </section>
 
 <div id="msg" role="status" aria-live="polite"></div>
@@ -132,9 +147,10 @@ const ARRIVE_BONUS = 25, OWN_XP = 30, ROUTE_FACTOR = 1.25;
 const DEFAULT_EX = { text: "20 push-ups, 20 squats, 1 minute plank", xp: 40 };
 const TITLES = ["Newcomer", "Wanderer", "Pathfinder", "Trailrunner", "Ridgewalker", "Waymaster", "Stormstrider", "Surveyor", "Warden", "Keeper of the Crossing", "Legend of the Long Road"];
 
-const fresh = () => ({ v: 2, quests: [], pool: [], deck: [], xp: 0, log: [], run: null, drawn: null, radius: 40, seeded: false });
+const fresh = () => ({ v: 2, quests: [], pool: [], deck: [], xp: 0, log: [], run: null, drawn: null, radius: 40, seeded: false, codename: null, qdone: [], offers: {}, lvlQueue: [], lvlSeen: null, lastComplete: null });
 let S = fresh();
 let lastFix = null, planned = null, pendingBackup = null, busy = false;
+let Q = null, qFail = false, acc = null, freeConfirm = null, freeDraft = { kcal: "", qid: "" };
 
 function load() {
   try {
@@ -172,6 +188,7 @@ const thr = n => 200 * n * (n + 1);
 function level(xp) { let n = 0; while (n < 10 && xp >= thr(n + 1)) n++; return n; }
 function award(x) {
   const b = level(S.xp); S.xp += x; const a = level(S.xp);
+  if (a > b) { for (let l = b + 1; l <= a; l++) S.lvlQueue.push(l); S.lvlSeen = a; }
   return a > b ? " Level up! You are now level " + a + " (" + TITLES[a] + ")." : "";
 }
 
@@ -212,14 +229,16 @@ const questById = id => S.quests.find(q => q.id === id);
 const ownEx = q => q && q.ex ? { text: q.ex, xp: q.xp != null ? q.xp : OWN_XP } : null;
 
 // ---------- sessions ----------
-async function begin(plan) {
+async function begin(plan, opts) {
   if (busy) return; busy = true;
-  const mode = $("#mode").value, destId = $("#dest").value || null;
+  opts = opts || {};
+  const mode = opts.mode || ($("#mode").value === "chariot" ? "chariot" : "foot");
+  const destId = opts.destId !== undefined ? opts.destId : ($("#dest").value || null);
   msg("Finding your position…");
   try {
     const p = await getFix(); lastFix = p;
     const q = destId ? questById(destId) : null;
-    const run = { t: Date.now(), mode, destId, start: p, last: p, pts: 1, dist: { foot: 0, chariot: 0 }, earned: 0, arrived: false, ex: null, pending: null, plan: plan ? { items: plan.items } : null };
+    const run = { t: Date.now(), mode, destId, start: p, last: p, pts: 1, dist: { foot: 0, chariot: 0 }, earned: 0, arrived: false, ex: null, pending: null, questId: opts.questId || null, plan: plan ? { items: plan.items } : null };
     if (plan) plan.items.forEach(i => { if (i.wid) S.deck = S.deck.filter(x => x !== i.wid); });
     S.run = run; planned = null;
     let note = "Session started " + MODE_NAME[mode] + ". GPS accuracy ±" + Math.round(p.acc) + " m.";
@@ -308,8 +327,16 @@ function closeRun(out) {
   if (q) line += r.arrived ? "; reached " + q.name : "; did not reach " + q.name;
   if (r.ex) line += r.ex.state === "done" ? "; exercise done (+" + r.ex.gained + " XP)" : "; exercise not done";
   line += ". Total +" + Math.round(r.earned) + " XP.";
-  S.log.push(line); S.run = null; save(); render();
-  msg((out && out.length ? out.join(" ") + " " : "") + "Session finished. +" + Math.round(r.earned) + " XP in total.");
+  S.log.push(line); S.run = null;
+  let qnote = "";
+  const qq = r.questId ? questAny(r.questId) : null;
+  if (qq) {
+    const need = qmin(qq.level);
+    if (r.arrived && r.earned >= need) { completeQuest(qq); qnote = " Quest complete: " + qq.title + "."; }
+    else qnote = " " + qq.title + " is not complete. It needs a visit to the hub and " + need + " XP in one session; you earned " + Math.round(r.earned) + (r.arrived ? "" : " and did not reach the hub") + ".";
+  }
+  save(); render();
+  msg((out && out.length ? out.join(" ") + " " : "") + "Session finished. +" + Math.round(r.earned) + " XP in total." + qnote);
 }
 
 // ---------- standalone workouts ----------
@@ -332,7 +359,7 @@ async function suggest() {
   busy = true; msg("Finding your position…");
   try {
     const p = await getFix(); lastFix = p;
-    planned = buildPlan(p, $("#mode").value, parseFloat($("#target").value) || 0);
+    planned = buildPlan(p, $("#mode").value === "chariot" ? "chariot" : "foot", parseFloat($("#target").value) || 0);
     render(); msg("");
   } catch (e) { msg(e.message); }
   busy = false;
@@ -474,6 +501,170 @@ function restore() {
   save(); render(); msg("Backup restored.");
 }
 
+// ---------- quests ----------
+const qmin = lvl => 30 * (lvl + 1);
+const done = id => S.qdone.includes(id);
+const sub = t => String(t).replace(/\{codename\}/g, S.codename || "friend");
+const questAny = id => Q && id ? (Q.quests.find(x => x.id === id) || Q.endings.find(x => x.id === id) || null) : null;
+const giverOf = id => id === "C" ? { id: "C", name: "The Crew", role: "all six, together" } : Q.givers.find(g => g.id === id);
+const qualifies = x => x.level <= level(S.xp) && !done(x.id) && (!x.pre || done(x.pre));
+const keysEarned = () => Q ? Q.keys.filter(k => k.requires.every(done)).map(k => k.id) : [];
+
+function threadCounts() { return Q.givers.map(g => { const all = Q.quests.filter(x => x.g === g.id); return { g, n: all.filter(x => done(x.id)).length, of: all.length }; }); }
+function endingUnlocked(e) {
+  const keys = keysEarned(), has = ids => ids.every(i => keys.includes(i));
+  if (e.id === "E1") return level(S.xp) >= 10 && ["L10.1", "S10.1", "B10.1", "I10.1", "M10.1", "V10.1"].some(done);
+  if (e.id === "E2") return threadCounts().filter(c => c.n === c.of).length >= 3 && has(["A", "B", "C"]);
+  if (e.id === "E3") return Q.quests.every(x => done(x.id)) && has(["A", "B", "C", "D", "E"]);
+  return false;
+}
+
+function currentOffers() {
+  if (!Q) return [];
+  const out = []; let changed = false;
+  for (const g of Q.givers) {
+    let x = questAny(S.offers[g.id]);
+    if (!(x && qualifies(x))) {
+      const pool = Q.quests.filter(y => y.g === g.id && qualifies(y));
+      if (pool.length) {
+        const lv = Math.min(...pool.map(y => y.level)), c = pool.filter(y => y.level === lv);
+        x = c[Math.floor(Math.random() * c.length)]; S.offers[g.id] = x.id; changed = true;
+      } else { x = null; if (S.offers[g.id]) { delete S.offers[g.id]; changed = true; } }
+    }
+    if (x) out.push({ g: g.id, x });
+  }
+  for (const e of Q.endings) if (!done(e.id) && endingUnlocked(e)) out.push({ g: "C", x: e });
+  if (changed) save();
+  return out;
+}
+
+function completeQuest(x) {
+  if (!done(x.id)) S.qdone.push(x.id);
+  S.lastComplete = { id: x.id, title: x.title, text: x.complete, giver: x.g || "C" };
+  S.log.push(new Date().toLocaleDateString() + ": quest complete, " + x.title + ".");
+  for (const k of Object.keys(S.offers)) if (S.offers[k] === x.id) delete S.offers[k];
+}
+
+function hubsFor(gid) {
+  if (gid === "C") return S.quests.filter(q => q.hubs && q.hubs.length);
+  const n = giverOf(gid).name.toLowerCase();
+  return S.quests.filter(q => q.hubs && q.hubs.some(h => h.toLowerCase() === n));
+}
+
+function fetchAccFix() { getFix().then(p => { lastFix = p; if (acc) { acc.fix = p; render(); } }).catch(() => {}); }
+function qAccept(id) {
+  if (S.run) { msg("Finish or close your current session first."); return; }
+  acc = { qid: id, step: S.codename ? "hub" : "codename", mode: "foot", hub: "", fix: null };
+  render(); if (acc.step === "hub") fetchAccFix();
+}
+function qCodename() {
+  const v = ($("#cn").value || "").trim().slice(0, 24);
+  if (!v) { msg("Type a codename first."); return; }
+  S.codename = v; save(); acc.step = "hub"; render(); fetchAccFix();
+  msg("Codename set: " + v + ".");
+}
+function qBegin() {
+  const hub = $("#qhub") ? $("#qhub").value : "";
+  if (!hub) { msg("Pick a hub first."); return; }
+  const qid = acc.qid, mode = $("#qmode").value;
+  acc = null;
+  begin(null, { mode, destId: hub, questId: qid });
+}
+function qFree() { const id = acc.qid; acc = null; freeDraft.qid = id; $("#mode").value = "freeform"; render(); if ($("#startBox").scrollIntoView) $("#startBox").scrollIntoView(); msg("Enter the calories you burned below."); }
+
+// ---------- freeform workouts ----------
+function renderFree() {
+  const box = $("#freeBox");
+  if (freeConfirm) {
+    const x = freeConfirm.qid ? questAny(freeConfirm.qid) : null;
+    box.innerHTML = "<div class=\"card\"><h3>Confirm workout</h3><p>Credit <strong>" + freeConfirm.kcal + " XP</strong> for " + freeConfirm.kcal + " calories burned?</p>" +
+      (x ? "<h3>" + esc(x.title) + "</h3><p>" + esc(sub(x.arrival)) + "</p><p class=\"small\">This quest needs " + qmin(x.level) + " XP. " + (freeConfirm.kcal >= qmin(x.level) ? "Your workout meets it." : "Your workout falls short, so the quest would stay open.") + "</p>" : "") +
+      "<div class=\"row\"><button data-act=\"freeconfirm\">Yes, I did this</button><button class=\"ghost\" data-act=\"freecancel\">Back</button></div></div>";
+    return;
+  }
+  const offers = currentOffers();
+  box.innerHTML = "<p class=\"small\">Log a workout you already did. Calories burned count 1 to 1 as XP, and no GPS is used.</p>" +
+    "<label for=\"kcal\">Calories burned</label><input type=\"number\" id=\"kcal\" min=\"1\" max=\"5000\" inputmode=\"numeric\" value=\"" + esc(freeDraft.kcal) + "\">" +
+    "<label for=\"freeQuest\">Apply it to a quest (optional)</label><select id=\"freeQuest\"><option value=\"\">No quest</option>" +
+    offers.map(o => "<option value=\"" + o.x.id + "\">" + esc(giverOf(o.g).name + ": " + o.x.title) + " (needs " + qmin(o.x.level) + " XP)</option>").join("") + "</select>" +
+    "<div class=\"row\"><button data-act=\"freereview\">Review</button></div>";
+  $("#freeQuest").value = offers.some(o => o.x.id === freeDraft.qid) ? freeDraft.qid : "";
+}
+function freeReview() {
+  const k = Math.round(parseFloat($("#kcal").value));
+  if (!(k >= 1 && k <= 5000)) { msg("Enter calories burned, between 1 and 5000."); return; }
+  freeConfirm = { kcal: k, qid: $("#freeQuest").value || "" }; render(); msg("");
+}
+function freeDo() {
+  const { kcal, qid } = freeConfirm; freeConfirm = null; freeDraft = { kcal: "", qid: "" };
+  const x = qid ? questAny(qid) : null;
+  const note = award(kcal);
+  S.log.push(new Date().toLocaleDateString() + ": freeform workout, " + kcal + " kcal. +" + kcal + " XP.");
+  let t = "Workout logged. +" + kcal + " XP." + note;
+  if (x) {
+    if (kcal >= qmin(x.level)) { completeQuest(x); t += " Quest complete: " + x.title + "."; }
+    else t += " That is short of the " + qmin(x.level) + " XP " + x.title + " needs, so the quest stays open.";
+  }
+  save(); render(); msg(t);
+}
+
+// ---------- quest rendering ----------
+function renderNotices() {
+  let h = "";
+  if (S.lastComplete) {
+    const c = S.lastComplete, g = Q ? giverOf(c.giver) : null;
+    h += "<div class=\"card\"><h3>Quest complete: " + esc(c.title) + "</h3>" + (g ? "<p class=\"small\">" + esc(g.name) + "</p>" : "") + "<p>" + esc(sub(c.text)) + "</p><div class=\"row\"><button class=\"ghost\" data-act=\"dismisscomplete\">Close</button></div></div>";
+  }
+  if (S.lvlQueue.length) {
+    const n = S.lvlQueue[0];
+    h += "<div class=\"card\"><h3>Level " + n + " reached</h3>" + (Q ? "<ul>" + Q.givers.map(g => "<li><strong>" + esc(g.name) + ":</strong> “" + esc(sub(Q.levelup[g.id][n - 1] || "")) + "”</li>").join("") + "</ul>" : "") + "<div class=\"row\"><button class=\"ghost\" data-act=\"dismisslevel\">Close</button></div></div>";
+  }
+  $("#notices").innerHTML = h;
+}
+
+function renderQuests() {
+  const box = $("#qgList"), prog = $("#qgProgress");
+  if (!Q) { box.innerHTML = qFail ? "<p class=\"small warn\">Could not load the quest data. Reload once while online.</p>" : "<p class=\"small\">Loading quest data…</p>"; prog.innerHTML = ""; return; }
+  const lvl = level(S.xp);
+  if (lvl < 1) box.innerHTML = "<p class=\"small\">The givers will find you at level 1, which begins at 400 XP. You have " + Math.floor(S.xp) + ".</p>";
+  else {
+    const offers = currentOffers(), by = {}; offers.forEach(o => { (by[o.g] = by[o.g] || []).push(o.x); });
+    box.innerHTML = Q.givers.concat([giverOf("C")]).map(g => {
+      const xs = by[g.id] || [];
+      if (g.id === "C" && !xs.length) return "";
+      let inner = "";
+      if (!xs.length) {
+        const rest = Q.quests.filter(x => x.g === g.id && !done(x.id) && (!x.pre || done(x.pre)));
+        inner = rest.length ? "<p class=\"small\">Nothing new for you until level " + Math.min(...rest.map(x => x.level)) + ".</p>" : "<p class=\"small\">All of " + esc(g.name) + "’s work is done.</p>";
+      } else inner = xs.map(x => offerHtml(g, x)).join("");
+      return "<div class=\"card\"><h3>" + esc(g.name) + "</h3><p class=\"small\">" + esc(g.role) + "</p>" + inner + "</div>";
+    }).join("");
+  }
+  const keys = keysEarned();
+  prog.innerHTML = "<ul>" + threadCounts().map(c => "<li>" + esc(c.g.name) + ": " + c.n + " of " + c.of + "</li>").join("") + "</ul><p class=\"small\">Witness keys earned: " + (keys.length ? keys.join(", ") : "none yet") + ". Quests done: " + S.qdone.length + " of " + (Q.quests.length + Q.endings.length) + ".</p>" + (S.codename ? "<p class=\"small\">Codename: " + esc(S.codename) + "</p>" : "");
+}
+
+function offerHtml(g, x) {
+  const min = qmin(x.level), km = (min / 70).toFixed(1);
+  let h = "<h3 style=\"margin-top:.6rem\">" + esc(x.title) + "</h3><p>" + esc(sub(x.summons)) + "</p><p class=\"small\">Needs a session worth " + min + " XP (about " + km + " km on foot) that reaches one of the hub places you set for " + esc(g.name) + ".</p>";
+  if (acc && acc.qid === x.id) {
+    if (acc.step === "codename") {
+      h += "<label for=\"cn\">Pick a codename</label><input type=\"text\" id=\"cn\" maxlength=\"24\" autocomplete=\"off\"><p class=\"small\">It stays on this phone and is used in the quest text.</p><div class=\"row\"><button data-act=\"qcodename\">Use this codename</button><button class=\"ghost\" data-act=\"qcancel\">Cancel</button></div>";
+    } else {
+      const hubs = hubsFor(g.id);
+      if (!hubs.length) h += "<p class=\"small warn\">You have not set a hub for " + esc(g.name) + " yet. Under Destinations, tap " + esc(g.name) + " beside a place to make it a hub, or tag a KML placemark with [hub:" + esc(g.id === "C" ? "Latch" : g.name) + "].</p>";
+      else {
+        if (!acc.hub || !hubs.some(q => q.id === acc.hub)) acc.hub = hubs[0].id;
+        h += "<label for=\"qmode\">How are you moving?</label><select id=\"qmode\"><option value=\"foot\"" + (acc.mode === "foot" ? " selected" : "") + ">On foot</option><option value=\"chariot\"" + (acc.mode === "chariot" ? " selected" : "") + ">Chariot (bike)</option></select>" +
+          "<label for=\"qhub\">Which hub?</label><select id=\"qhub\">" + hubs.map(q => { let lab = q.name; if (acc.fix) { const r = rowFor(q, acc.fix, acc.mode), est = Math.round(r.base); lab += " (" + fmt(r.d) + ", about " + est + " XP round trip" + (est >= min ? "" : ", needs extra") + ")"; } return "<option value=\"" + q.id + "\"" + (q.id === acc.hub ? " selected" : "") + ">" + esc(lab) + "</option>"; }).join("") + "</select>" +
+          (acc.fix ? "" : "<p class=\"small\">Distances appear once GPS finds you.</p>");
+      }
+      h += "<div class=\"row\">" + (hubs.length ? "<button data-act=\"qbegin\">Begin quest</button>" : "") + "<button class=\"ghost\" data-act=\"qfree\">Do it as a freeform workout</button><button class=\"quiet\" data-act=\"qcancel\">Cancel</button></div>";
+    }
+  } else h += "<div class=\"row\"><button data-act=\"qaccept\" data-id=\"" + x.id + "\">Accept</button></div>";
+  return h;
+}
+
 // ---------- rendering ----------
 function renderHeader() {
   const l = level(S.xp), lo = thr(l), hi = l < 10 ? thr(l + 1) : null;
@@ -487,7 +678,10 @@ function renderSession() {
   $("#startBox").hidden = !!r; box.hidden = !r;
   if (!r) return;
   const q = r.destId ? questById(r.destId) : null;
-  $("#sTitle").textContent = q ? "To " + q.name : "Free run";
+  const qq = r.questId ? questAny(r.questId) : null;
+  $("#sTitle").textContent = qq ? qq.title : (q ? "To " + q.name : "Free run");
+  $("#sQuest").hidden = !qq;
+  $("#sQuest").innerHTML = qq ? "<span class=\"small\">" + esc(sub(qq.summons)) + "</span><br><strong>Quest goal:</strong> reach " + (q ? esc(q.name) : "the hub") + " and earn " + qmin(qq.level) + " XP this session (" + Math.round(r.earned) + " so far)." : "";
   const bits = [];
   if (r.dist.foot > 0 || r.mode === "foot") bits.push(fmt(r.dist.foot) + " on foot");
   if (r.dist.chariot > 0 || r.mode === "chariot") bits.push(fmt(r.dist.chariot) + " by chariot");
@@ -505,7 +699,7 @@ function renderSession() {
   if (r.ex && r.ex.state === "offered" && !r.pending) {
     const tot = r.ex.items.reduce((s, i) => s + i.xp, 0);
     eb.hidden = false;
-    eb.innerHTML = "<h3>Exercise</h3><ul>" + r.ex.items.map(i => "<li>" + esc(i.text) + " (" + i.xp + " XP)</li>").join("") + "</ul><div class=\"row\"><button data-act=\"exdone\">Done, +" + tot + " XP</button><button class=\"ghost\" data-act=\"exskip\">Skip</button></div>";
+    eb.innerHTML = (qq ? "<p>" + esc(sub(qq.arrival)) + "</p>" : "") + "<h3>Exercise</h3><ul>" + r.ex.items.map(i => "<li>" + esc(i.text) + " (" + i.xp + " XP)</li>").join("") + "</ul><div class=\"row\"><button data-act=\"exdone\">Done, +" + tot + " XP</button><button class=\"ghost\" data-act=\"exskip\">Skip</button></div>";
   } else if (r.ex && !r.pending) {
     eb.hidden = false;
     eb.innerHTML = "<p class=\"small\">" + (r.ex.state === "done" ? "Exercise done (+" + r.ex.gained + " XP)." : "Exercise skipped.") + "</p>";
@@ -517,6 +711,9 @@ function renderSession() {
 }
 
 function renderStart() {
+  const free = $("#mode").value === "freeform";
+  $("#destRow").hidden = free; $("#planWrap").hidden = free; $("#freeBox").hidden = !free;
+  if (free) renderFree();
   const curD = $("#dest").value;
   $("#dest").innerHTML = "<option value=\"\">Free run (no destination)</option>" + S.quests.map(q => "<option value=\"" + q.id + "\">" + esc(q.name) + (q.gym ? " [gym]" : "") + "</option>").join("");
   $("#dest").value = S.quests.some(q => q.id === curD) ? curD : "";
@@ -533,11 +730,12 @@ function renderPool() {
 }
 
 function render() {
-  renderHeader(); renderSession(); renderStart(); renderPool();
+  renderHeader(); renderNotices(); renderSession(); renderStart(); renderQuests(); renderPool();
   $("#radius").value = S.radius;
   $("#list").innerHTML = S.quests.length ? S.quests.map(q => {
     const e = ownEx(q);
-    return "<div class=\"q" + (q.done ? " done" : "") + "\"><div><h3>" + esc(q.name) + (q.gym ? " <span class=\"small\">[gym]</span>" : "") + "</h3><p class=\"small\">" + (e ? esc(e.text) + " (" + e.xp + " XP)" : "No exercise set; a workout is drawn on arrival.") + "</p><p class=\"small\">" + (q.done ? "Reached " + q.done + "×" : "Not reached yet") + (lastFix ? " · " + fmt(dist(lastFix, q)) + " from your last fix" : "") + "</p></div><button class=\"quiet\" data-act=\"delq\" data-id=\"" + q.id + "\" aria-label=\"Remove " + esc(q.name) + "\">Remove</button></div>";
+    const hubRow = Q ? "<p class=\"small\">Hub for: " + Q.givers.map(g => { const on = (q.hubs || []).some(h => h.toLowerCase() === g.name.toLowerCase()); return "<button class=\"quiet\" aria-pressed=\"" + on + "\" data-act=\"hubtoggle\" data-id=\"" + q.id + "\" data-g=\"" + g.name + "\">" + (on ? "✓ " : "") + g.name + "</button>"; }).join("") + "</p>" : "";
+    return "<div class=\"q" + (q.done ? " done" : "") + "\"><div><h3>" + esc(q.name) + (q.gym ? " <span class=\"small\">[gym]</span>" : "") + "</h3><p class=\"small\">" + (e ? esc(e.text) + " (" + e.xp + " XP)" : "No exercise set; a workout is drawn on arrival.") + "</p><p class=\"small\">" + (q.done ? "Reached " + q.done + "×" : "Not reached yet") + (lastFix ? " · " + fmt(dist(lastFix, q)) + " from your last fix" : "") + "</p>" + hubRow + "</div><button class=\"quiet\" data-act=\"delq\" data-id=\"" + q.id + "\" aria-label=\"Remove " + esc(q.name) + "\">Remove</button></div>";
   }).join("") : "<p class=\"small\">No destinations yet. Import a KML file below.</p>";
   $("#log").innerHTML = S.log.slice().reverse().slice(0, 30).map(e => "<li>" + esc(e) + "</li>").join("");
   $("#logEmpty").hidden = S.log.length > 0;
@@ -553,7 +751,11 @@ document.addEventListener("click", e => {
   else if (a === "planstart") planStart();
   else if (a === "planclear") { planned = null; render(); }
   else if (a === "log") logPoint(false);
-  else if (a === "finish") logPoint(true);
+  else if (a === "finish") {
+    const r = S.run;
+    if (r && r.ex && r.ex.state === "offered" && !r.warned) { r.warned = true; save(); msg("You have an exercise waiting. Tap Done or Skip first, or tap Finish again to close without it."); return; }
+    logPoint(true);
+  }
   else if (a === "mode") { S.run.mode = b.dataset.m; save(); render(); msg("Now moving " + MODE_NAME[S.run.mode] + ". The next leg pays at that rate."); }
   else if (a === "accept") resolvePending(true);
   else if (a === "discard") resolvePending(false);
@@ -564,11 +766,35 @@ document.addEventListener("click", e => {
   else if (a === "wkdone") drawnDone();
   else if (a === "delq") { S.quests = S.quests.filter(q => q.id !== b.dataset.id); if (S.run && S.run.destId === b.dataset.id) S.run.destId = null; save(); render(); }
   else if (a === "delw") { S.pool = S.pool.filter(w => w.id !== b.dataset.id); S.deck = S.deck.filter(x => x !== b.dataset.id); save(); render(); }
+  else if (a === "qaccept") qAccept(b.dataset.id);
+  else if (a === "qcancel") { acc = null; render(); }
+  else if (a === "qcodename") qCodename();
+  else if (a === "qbegin") qBegin();
+  else if (a === "qfree") qFree();
+  else if (a === "freereview") freeReview();
+  else if (a === "freeconfirm") freeDo();
+  else if (a === "freecancel") { freeConfirm = null; render(); }
+  else if (a === "dismisscomplete") { S.lastComplete = null; save(); render(); }
+  else if (a === "dismisslevel") { S.lvlQueue.shift(); save(); render(); }
+  else if (a === "hubtoggle") {
+    const q = S.quests.find(x => x.id === b.dataset.id); if (!q) return;
+    q.hubs = q.hubs || []; const n = b.dataset.g.toLowerCase(), i = q.hubs.findIndex(h => h.toLowerCase() === n);
+    if (i >= 0) q.hubs.splice(i, 1); else q.hubs.push(b.dataset.g);
+    save(); render();
+  }
   else if (a === "export") exportBackup();
   else if (a === "copy") copyBackup();
   else if (a === "restore") restore();
   else if (a === "restorecancel") { pendingBackup = null; render(); }
 });
+document.addEventListener("change", e => {
+  const id = e.target.id;
+  if (id === "mode") render();
+  else if (id === "qmode" && acc) { acc.mode = e.target.value; acc.hub = $("#qhub") ? $("#qhub").value : acc.hub; render(); }
+  else if (id === "qhub" && acc) acc.hub = e.target.value;
+  else if (id === "freeQuest") freeDraft.qid = e.target.value;
+});
+document.addEventListener("input", e => { if (e.target.id === "kcal") freeDraft.kcal = e.target.value; });
 $("#radius").addEventListener("change", e => { S.radius = Math.min(500, Math.max(10, Number(e.target.value) || 40)); save(); render(); });
 
 load();
@@ -576,7 +802,10 @@ if (!S.seeded) {
   S.quests.push({ id: "q-matthews", key: "Matthew’s Beach47.69656-122.27268", name: "Matthew’s Beach", lat: 47.69656305202719, lon: -122.27268050871477, desc: "", ex: "", xp: null, gym: false, hubs: [], done: 0 });
   S.seeded = true; save();
 }
+if (S.lvlSeen == null) { S.lvlSeen = level(S.xp); for (let l = 1; l <= S.lvlSeen; l++) S.lvlQueue.push(l); save(); }
 render();
+try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
+fetch("quests.json").then(r => { if (!r.ok) throw new Error("quests"); return r.json(); }).then(d => { Q = d; render(); }).catch(() => { qFail = true; render(); });
 if ("serviceWorker" in navigator) { window.addEventListener("load", () => { navigator.serviceWorker.register("sw.js").catch(() => {}); }); }
 </script>
 </body>

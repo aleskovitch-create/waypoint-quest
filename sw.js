@@ -1,7 +1,7 @@
 // Network-first with cache fallback: online loads always get the latest files,
 // offline loads use the last copy that was fetched.
-const CACHE = "wq-v2";
-const FILES = ["./", "index.html", "jszip.min.js", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
+const CACHE = "wq-v3";
+const FILES = ["./", "index.html", "jszip.min.js", "manifest.webmanifest", "icon-192.png", "icon-512.png", "quests.json"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)));
   self.skipWaiting();
